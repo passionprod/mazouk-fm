@@ -199,7 +199,7 @@ async function pollNP(){
       const r = await fetch(url, {cache:'no-store'}); if (!r.ok) continue;
       const d = await r.json(), sg = (d.now_playing && d.now_playing.song) || {};
       const prev = NP && NP.title + NP.artist;
-      NP = {title: sg.title || '', artist: sg.artist || '', album: sg.album || '', genre: sg.genre || '',
+      NP = {title: sg.title || '', artist: sg.artist || '', album: sg.album || '', genre: (sg.genre || '').split(/[;\/,]+/).map(g => g.trim()).filter(Boolean).map(g => g.charAt(0).toUpperCase() + g.slice(1).toLowerCase()).join(' / '),
         elapsed: (d.now_playing && d.now_playing.elapsed) || 0, duration: (d.now_playing && d.now_playing.duration) || 0, at: Date.now(),
         listeners: d.listeners ? (d.listeners.current || 0) : 0, live: d.live && d.live.is_live ? (d.live.streamer_name || 'DJ en direct') : '',
         online: d.is_online !== false,
