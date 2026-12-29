@@ -156,7 +156,8 @@ dialog.fly .btn{margin-top:12px;width:100%}
       <a href="#archive" data-nav="archive">Archive</a>
       <a href="#soirees" data-nav="soirees">Soirées &amp; billetterie</a>
       <a href="#favoris" data-nav="favoris">Mes favoris</a>
-      <a href="#stats" data-nav="stats">Écoutes &amp; relevés</a>
+      <a href="#top" data-nav="top">Classement</a>
+      <a href="#stats" data-nav="stats" id="navAdmin" hidden>Équipe · relevés</a>
     </nav>
     <div class="who" id="who">Connexion…</div>
   </div>
@@ -584,7 +585,7 @@ const route = {view:'antenne', id:null, filter:'tous', q:'', month:monthKey(), s
 function parseHash(){
   const h = (location.hash || '').slice(1);
   if (h.startsWith('live-') && byId[h.slice(5)]){ route.view = 'live'; route.id = h.slice(5); }
-  else if (['antenne','archive','soirees','favoris','stats'].includes(h)){ route.view = h; route.id = null; }
+  else if (['antenne','archive','soirees','favoris','stats','top'].includes(h)){ route.view = h; route.id = null; }
   else { route.view = 'antenne'; route.id = null; }
   route.suggestFor = null;
   document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === route.view || (route.view === 'live' && a.dataset.nav === 'archive')));
@@ -602,7 +603,7 @@ function render(force){
     const msg = ARCH.state === 'loading' ? "Chargement de l'archive…" : "Les lives du carnaval arrivent dans l'archive, morceau par morceau. En attendant, ils passent déjà en direct sur la radio, 24 h/24.";
     v.innerHTML = promoSoirees() + `<div class="card" style="max-width:720px;margin:20px auto 0;display:flex;flex-direction:column;gap:14px;align-items:flex-start"><span class="pill gold">Archive</span><h1 style="font-size:40px">${ARCH.state === 'loading' ? 'Un instant…' : "L'archive ouvre très bientôt"}</h1><p class="soft" style="margin:0">${msg}</p><div class="row" style="gap:10px"><button class="btn gold" data-act="antenna">▶︎ Écouter le direct</button><a class="btn" href="#soirees">Soirées SÉ CHWIT</a></div></div>`;
     bindView(); bindSoirees(); return; }
-  const views = {antenne:viewAntenne, archive:viewArchive, live:viewLive, soirees:viewSoirees, favoris:viewFavoris, stats:viewStats};
+  const views = {antenne:viewAntenne, archive:viewArchive, live:viewLive, soirees:viewSoirees, favoris:viewFavoris, stats:viewStats, top:viewTop};
   v.innerHTML = (views[route.view] || viewAntenne)();
   bindView(); bindSoirees();
   updatePlayer();
@@ -886,7 +887,33 @@ function viewFavoris(){
   : `<div class="card" style="display:flex;flex-direction:column;gap:12px;align-items:flex-start"><b>Aucun favori pour l'instant</b><span class="soft">Appuyez sur « J'aime » à l'antenne ou sur une fiche : le live apparaîtra ici.</span><a class="btn gold small" href="#archive">Parcourir l'archive</a></div>`}
   ${S.dbReady ? '' : '<p class="note" style="margin-top:20px">Vos favoris sont gardés sur cet appareil seulement tant que vous n’êtes pas connecté.</p>'}`;
 }
+function viewTop(){
+  const mk = route.month;
+  const ls = listensFor(mk);
+  const rows = LIVES.map(l => ({l, n:ls[l.id].a + ls[l.id].d, likes:likeCount(l.id)})).sort((p, q) => q.n - p.n || q.likes - p.likes);
+  const tot = rows.reduce((s, r) => s + r.n, 0);
+  const now = NP ? NP.listeners : S.listeners;
+  const aimes = [...rows].sort((p, q) => q.likes - p.likes).filter(r => r.likes > 0).slice(0, 5);
+  return `
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;align-items:flex-end;margin-bottom:24px">
+    <div style="display:flex;flex-direction:column;gap:8px"><h1 style="font-size:52px;line-height:.95;letter-spacing:-.02em">Le classement</h1>
+    <span class="soft">Les lives les plus écoutés et les plus aimés par les auditeurs de MAZOUK.FM.</span></div>
+    <label class="f" style="min-width:200px">Mois<select id="month">${allMonths().map(k => `<option value="${k}" ${k === mk ? 'selected' : ''}>${monthLabel(k)}</option>`).join('')}</select></label>
+  </div>
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-bottom:32px">
+    <div class="tile"><span class="eyebrow">En ce moment</span><span class="big" id="nowListeners">${now}</span><span class="note">à l’écoute du direct</span></div>
+    <div class="tile"><span class="eyebrow">Écoutes</span><span class="big">${tot}</span><span class="note">${monthLabel(mk)}</span></div>
+    <div class="tile"><span class="eyebrow">Dans l'archive</span><span class="big">${LIVES.length}</span><span class="note">lives · ${LIVES.reduce((s, l) => s + l.tracks.length, 0)} morceaux</span></div>
+  </div>
+  <section style="display:flex;flex-direction:column;gap:12px;margin-bottom:36px" aria-labelledby="h-top">
+    <h2 id="h-top" style="font-size:24px">Top du mois</h2>
+    ${rows.length && tot ? `<div class="list">${rows.filter(r => r.n).slice(0, 10).map((r, i) => `<div><a href="#live-${r.l.id}" style="display:flex;gap:14px;align-items:baseline;color:var(--dentelle);text-decoration:none;min-width:0"><b style="font-family:var(--display);font-size:22px;width:34px">${i + 1}</b><span style="min-width:0"><b>${esc(r.l.title)}</b> <span class="muted">· ${esc(r.l.artist)}</span></span></a><span class="muted" style="font-size:14px;white-space:nowrap">${r.n} écoute${r.n > 1 ? 's' : ''} · ${r.likes} ${heart()}</span></div>`).join('')}</div>`
+      : `<div class="card soft">Le classement se remplit au fil des écoutes : une écoute compte après 60 secondes. Lancez le direct ou un live de l'archive !</div>`}
+  </section>
+  ${aimes.length ? `<section style="display:flex;flex-direction:column;gap:12px" aria-labelledby="h-aim"><h2 id="h-aim" style="font-size:24px">Les plus aimés</h2><div class="list">${aimes.map(r => `<div><a href="#live-${r.l.id}" style="color:var(--dentelle);text-decoration:none"><b>${esc(r.l.title)}</b> <span class="muted">· ${esc(r.l.artist)}</span></a><span class="muted" style="font-size:14px">${r.likes} j'aime</span></div>`).join('')}</div></section>` : ''}`;
+}
 function viewStats(){
+  if (!S.isAdmin) return `<div class="card" style="max-width:640px;margin:20px auto;display:flex;flex-direction:column;gap:12px;align-items:flex-start"><span class="pill gold">Équipe</span><h1 style="font-size:36px">Espace réservé à l'équipe</h1><p class="soft" style="margin:0">Les relevés détaillés sont réservés à l'équipe MAZOUK.FM. Le classement public est ici :</p><a class="btn gold" href="#top">Voir le classement</a></div>`;
   const mk = route.month;
   const ls = listensFor(mk), diff = diffusionsInMonth(mk);
   const rows = LIVES.map(l => ({l, a:ls[l.id].a, d:ls[l.id].d, n:ls[l.id].a + ls[l.id].d, diff:diff[l.id], likes:likeCount(l.id)})).sort((p, q) => q.n - p.n || q.likes - p.likes);
@@ -895,14 +922,14 @@ function viewStats(){
   const auditeurs = S.dbReady ? Object.values(S.listens).filter(d => d.m && d.m[mk]).length : (tot ? 1 : 0);
   return `
   <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;align-items:flex-end;margin-bottom:24px">
-    <div style="display:flex;flex-direction:column;gap:8px"><h1 style="font-size:52px;line-height:.95;letter-spacing:-.02em">Écoutes &amp; relevés</h1>
+    <div style="display:flex;flex-direction:column;gap:8px"><span class="pill gold" style="align-self:flex-start">Équipe · privé</span><h1 style="font-size:52px;line-height:.95;letter-spacing:-.02em">Écoutes &amp; relevés</h1>
     <span class="soft">Une écoute est validée après 60 secondes réellement écoutées, une fois par live et par auditeur toutes les 30 minutes.</span></div>
     <label class="f" style="min-width:200px">Mois<select id="month">${allMonths().map(k => `<option value="${k}" ${k === mk ? 'selected' : ''}>${monthLabel(k)}</option>`).join('')}</select></label>
   </div>
   <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-bottom:32px">
     <div class="tile"><span class="eyebrow">Écoutes validées</span><span class="big">${tot}</span><span class="note">${monthLabel(mk)}</span></div>
     <div class="tile"><span class="eyebrow">Auditeurs</span><span class="big">${auditeurs}</span><span class="note">ayant validé au moins une écoute</span></div>
-    <div class="tile"><span class="eyebrow">En ce moment</span><span class="big" id="nowListeners">${S.room ? S.listeners : '–'}</span><span class="note">${S.room ? 'à l’écoute du direct' : 'indisponible ici'}</span></div>
+    <div class="tile"><span class="eyebrow">En ce moment</span><span class="big" id="nowListeners">${NP ? NP.listeners : S.listeners}</span><span class="note">à l’écoute du direct</span></div>
     <div class="tile"><span class="eyebrow">Archive</span><span class="big">${LIVES.length}</span><span class="note">lives · ${LIVES.reduce((s, l) => s + l.tracks.length, 0)} morceaux</span></div>
   </div>
   <section aria-labelledby="h-cl" style="display:flex;flex-direction:column;gap:12px;margin-bottom:36px">
@@ -1009,6 +1036,7 @@ parseHash();
     try { S.isAdmin = !!(await S.user.isOwner()) || !!(await S.user.canEdit()); } catch(e){}
     try { const c = await S.user.can('data.write'); if (c === false) S.canWrite = false; } catch(e){}
   }
+  if (S.isAdmin){ const na = document.getElementById('navAdmin'); if (na) na.hidden = false; render(); }
   if (window.mzkWho) { try { await window.mzkWho($('#who'), S.isAdmin); } catch(e){ $('#who').textContent = S.me ? 'Connecté' : 'Non connecté'; } }
   else if (!S.me) $('#who').textContent = 'Non connecté';
   try { S.db = await claude.use('db'); } catch(e){}
@@ -1027,7 +1055,7 @@ parseHash();
     S.room.onPeers(ch => {
       S.listeners = ch.peers.filter(p => p.kind === 'viewer' && p.presence && p.presence.ecoute === true).length;
       const a = document.getElementById('listeners'); if (a) a.textContent = S.listeners + ' à l’écoute en ce moment';
-      const b = document.getElementById('nowListeners'); if (b) b.textContent = S.listeners;
+      const b = document.getElementById('nowListeners'); if (b) b.textContent = NP ? NP.listeners : S.listeners;
     }, () => {});
     presence();
   }
