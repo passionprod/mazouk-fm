@@ -187,11 +187,15 @@ dialog.fly .btn{margin-top:12px;width:100%}
 "use strict";
 /* ---------- Catalogue (fiche éditoriale de base) ---------- */
 const LIVES = [];
+let byId = {};
+const slug = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'divers';
+const niceGenre = g => String(g || '').split(/[;\/,]+/).map(x => x.trim()).filter(Boolean).map(x => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()).join(' / ');
+const liveOfAlbum = a => a ? byId[slug(a)] || null : null;
 /* ---------- Radio réelle (AzuraCast) ---------- */
 const RADIO = {stream:'https://radio.mazouk.fm/listen/mazouk_fm/radio.mp3', api:'https://radio.mazouk.fm/api/nowplaying/mazouk_fm', alt:'https://1hl4nkl.cserverhost.cloud'};
 let NP = null;
 const streamUrl = () => (RADIO.ok && RADIO.ok.startsWith(RADIO.alt) ? RADIO.alt + '/listen/mazouk_fm/radio.mp3' : RADIO.stream);
-const npLive = () => ({id:'radio', title: NP && NP.title ? NP.title : 'MAZOUK.FM', artist: NP && NP.artist ? NP.artist : 'En direct', dur:0});
+const npLive = () => ({id: (NP && liveOfAlbum(NP.album) ? liveOfAlbum(NP.album).id : 'radio'), title: NP && NP.title ? NP.title : 'MAZOUK.FM', artist: NP && NP.artist ? NP.artist : 'En direct', dur:0});
 const npElapsed = () => NP ? Math.min(NP.duration || 1e9, NP.elapsed + (Date.now() - NP.at) / 1000) : 0;
 async function pollNP(){
   for (const url of [RADIO.api, RADIO.alt + '/api/nowplaying/mazouk_fm']){
@@ -199,7 +203,7 @@ async function pollNP(){
       const r = await fetch(url, {cache:'no-store'}); if (!r.ok) continue;
       const d = await r.json(), sg = (d.now_playing && d.now_playing.song) || {};
       const prev = NP && NP.title + NP.artist;
-      NP = {title: sg.title || '', artist: sg.artist || '', album: sg.album || '', genre: (sg.genre || '').split(/[;\/,]+/).map(g => g.trim()).filter(Boolean).map(g => g.charAt(0).toUpperCase() + g.slice(1).toLowerCase()).join(' / '),
+      NP = {title: sg.title || '', artist: sg.artist || '', album: sg.album || '', genre: niceGenre(sg.genre),
         elapsed: (d.now_playing && d.now_playing.elapsed) || 0, duration: (d.now_playing && d.now_playing.duration) || 0, at: Date.now(),
         listeners: d.listeners ? (d.listeners.current || 0) : 0, live: d.live && d.live.is_live ? (d.live.streamer_name || 'DJ en direct') : '',
         online: d.is_online !== false,
@@ -215,8 +219,43 @@ async function pollNP(){
 setInterval(pollNP, 15000); setTimeout(pollNP, 0);
 setInterval(() => { const c = document.getElementById('clock'); if (c && NP) c.textContent = mmss(npElapsed()) + ' / ' + mmss(NP.duration); }, 1000);
  /* catalogue vidé : les lives seront chargés depuis le Drive MAZOUK FM */
-LIVES.forEach(l => { l.base = {mix:'Mikenz'}; if (l.danse) l.base.danse = l.danse; if (l.feat) l.base.chant2 = l.feat; });
-const byId = Object.fromEntries(LIVES.map(l => [l.id, l]));
+/* ---------- Archive réelle : morceaux « à la demande » de la radio, regroupés par live (album) ---------- */
+const ARCH = {state:'loading'};
+async function loadArchive(){
+  for (const base of ['https://radio.mazouk.fm', RADIO.alt]){
+    try {
+      const r = await fetch(base + '/api/station/mazouk_fm/ondemand?rowCount=5000', {cache:'no-store'});
+      if (!r.ok){ ARCH.state = r.status === 404 || r.status === 403 ? 'off' : 'err'; continue; }
+      const d = await r.json(); const rows = Array.isArray(d) ? d : (d.rows || []);
+      const groups = new Map();
+      rows.forEach((row, i) => {
+        const m = row.media || {}; const album = (m.album || '').trim() || 'Morceaux divers';
+        const id = slug(album);
+        if (!groups.has(id)) groups.set(id, {id, title: album, tracks: []});
+        const url = row.download_url ? (row.download_url.startsWith('http') ? row.download_url : base + row.download_url) : '';
+        groups.get(id).tracks.push({n: i, mid: m.id || i, title: m.title || 'Sans titre', artist: m.artist || '', genre: niceGenre(m.genre), dur: Number(m.length) || 0, file: url, art: m.art || ''});
+      });
+      const most = arr => { const c = {}; arr.filter(Boolean).forEach(x => c[x] = (c[x] || 0) + 1); return Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0] || ''; };
+      LIVES.length = 0;
+      for (const g of groups.values()){
+        g.tracks.sort((a, b) => (a.mid > b.mid ? 1 : a.mid < b.mid ? -1 : a.n - b.n));
+        g.artist = most(g.tracks.map(t => t.artist)) || 'Artiste inconnu';
+        g.danse = most(g.tracks.map(t => t.genre));
+        g.dur = g.tracks.reduce((x, t) => x + t.dur, 0);
+        g.feat = '';
+        g.base = {mix:'Deejay Enzo'}; if (g.danse) g.base.danse = g.danse;
+        LIVES.push(g);
+      }
+      LIVES.sort((a, b) => a.title.localeCompare(b.title, 'fr'));
+      byId = Object.fromEntries(LIVES.map(l => [l.id, l]));
+      ARCH.state = LIVES.length ? 'ok' : 'empty';
+      if (location.hash.startsWith('#live-')) parseHash(); else render();
+      return;
+    } catch(e){ ARCH.state = 'err'; }
+  }
+  render();
+}
+setTimeout(loadArchive, 0);
 const FIELDS = [
   {k:'lieu', lab:'Lieu / dancing', grp:'info'},
   {k:'date', lab:'Date', grp:'info'},
@@ -283,9 +322,9 @@ function promoSoirees(){
 }
 
 /* ---------- Grille de l'antenne : synchronisée sur l'horloge, identique pour tous ---------- */
-const ORDER = LIVES.map(l => l.id);
+const ORDER = [];
 const EPOCH = Date.UTC(2026, 9, 1, 0, 0, 0);
-const TOTAL = ORDER.reduce((s, id) => s + byId[id].dur, 0);
+const TOTAL = 1;
 function antennaAt(t){
   let sec = (t - EPOCH) / 1000;
   let pos = ((sec % TOTAL) + TOTAL) % TOTAL;
@@ -304,7 +343,8 @@ function antennaHistory(n){
   return out;
 }
 function antennaNext(){ const a = antennaAt(Date.now()); return antennaAt(a.startedAt + a.live.dur * 1000 + 500); }
-function diffusionsInMonth(monthKey){
+function diffusionsInMonth(monthKey){ return Object.fromEntries(LIVES.map(l => [l.id, ''])); }
+function diffusionsInMonthOld(monthKey){
   const [y, m] = monthKey.split('-').map(Number);
   const start = Math.max(Date.UTC(y, m - 1, 1), EPOCH);
   const end = Math.min(Date.UTC(y, m, 1), Date.now());
@@ -475,9 +515,11 @@ function setPlayIcon(playing){
   $('#ppIcon').innerHTML = playing ? '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>' : '<path d="M7 4l13 8-13 8z"/>';
   $('#pp').setAttribute('aria-label', playing ? 'Pause' : (P.mode === 'demande' ? 'Lecture' : 'Écouter le direct'));
 }
-function loadTrack(live, offset, mode){
-  P.mode = mode; P.live = live; P.acc = 0; P.lastT = null; P.counted = false;
-  audio.src = live.file + (offset > 1 ? '#t=' + offset.toFixed(1) : '');
+function loadTrack(live, offset, mode, idx = 0){
+  const tr = live.tracks && live.tracks[idx];
+  if (!tr || !tr.file){ toast("Ce live n'est pas encore disponible à l'écoute."); return; }
+  P.mode = mode; P.live = live; P.idx = idx; P.acc = 0; P.lastT = null; P.counted = false;
+  audio.src = tr.file + (offset > 1 ? '#t=' + offset.toFixed(1) : '');
   audio.addEventListener('loadedmetadata', () => { if (offset > 1 && Math.abs(audio.currentTime - offset) > 2){ try { audio.currentTime = offset; } catch(e){} } }, {once:true});
   const pr = audio.play();
   if (pr) pr.catch(() => { setPlayIcon(false); toast('Appuyez sur lecture pour démarrer le son.'); });
@@ -490,7 +532,7 @@ function playAntenna(){
   updatePlayer(); presence(); render();
 }
 audio.addEventListener('error', () => { if (P.mode === 'antenne' && !P.retry){ P.retry = true; setTimeout(() => { P.retry = false; playAntenna(); }, 4000); } });
-function playOnDemand(id){ loadTrack(byId[id], 0, 'demande'); }
+function playOnDemand(id, i = 0){ if (byId[id]) loadTrack(byId[id], 0, 'demande', i); }
 $('#pp').addEventListener('click', () => {
   if (!P.live || P.mode === 'antenne'){ if (audio.paused) playAntenna(); else audio.pause(); return; }
   if (audio.paused){
@@ -507,7 +549,7 @@ $('#pBar').addEventListener('click', e => {
 });
 audio.addEventListener('play', () => { setPlayIcon(true); presence(); });
 audio.addEventListener('pause', () => { setPlayIcon(false); presence(); });
-audio.addEventListener('ended', () => { if (P.mode === 'antenne') playAntenna(); else { setPlayIcon(false); presence(); } });
+audio.addEventListener('ended', () => { if (P.mode === 'antenne') playAntenna(); else if (P.live && P.live.tracks && P.idx + 1 < P.live.tracks.length) loadTrack(P.live, 0, 'demande', P.idx + 1); else { setPlayIcon(false); presence(); } });
 audio.addEventListener('seeking', () => { P.lastT = null; });
 audio.addEventListener('timeupdate', () => {
   const t = audio.currentTime;
@@ -524,14 +566,14 @@ function updatePlayer(){
   if (!l){ return; }
   $('#pMode').innerHTML = P.mode === 'antenne' ? '<span class="pill live"><span class="dot"></span>DIRECT</span>' : '<span class="pill gold">ARCHIVE</span>';
   if (P.mode === 'antenne'){ $('#pTitle').textContent = l.artist + ' · ' + l.title; $('#pSub').textContent = (NP && NP.live ? 'Live : ' + NP.live + ' · ' : '') + 'en direct sur MAZOUK.FM'; $('#pFill').style.width = '100%'; $('#pTime').textContent = 'EN DIRECT'; return; }
-  $('#pTitle').textContent = l.artist + ' · ' + fullTitle(l);
-  const st = fieldState(l, 'lieu');
-  $('#pSub').textContent = (st.val ? st.val : 'Lieu à compléter') + (P.mode === 'antenne' ? ' · en direct sur MAZOUK.FM' : ' · écoute à la demande');
-  const dur = audio.duration || l.dur;
+  const tr = (l.tracks && l.tracks[P.idx]) || {title: l.title, artist: l.artist, dur: l.dur};
+  $('#pTitle').textContent = (tr.artist || l.artist) + ' · ' + tr.title;
+  $('#pSub').textContent = l.title + ' · morceau ' + (P.idx + 1) + '/' + (l.tracks ? l.tracks.length : 1) + ' · écoute à la demande';
+  const dur = audio.duration || tr.dur || 1;
   $('#pFill').style.width = (Math.min(1, audio.currentTime / dur) * 100) + '%';
   $('#pTime').textContent = mmss(audio.currentTime) + ' / ' + mmss(dur);
 }
-setInterval(() => { if (!LIVES.length) return; if (P.mode === 'antenne' && !audio.paused){ const a = antennaAt(Date.now()); if (a.live.id === P.live.id && Math.abs(audio.currentTime - a.offset) > 8){ try { audio.currentTime = a.offset; } catch(e){} } } if (route.view === 'antenne') refreshAntennaClock(); }, 5000);
+setInterval(() => { return; if (P.mode === 'antenne' && !audio.paused){ const a = antennaAt(Date.now()); if (a.live.id === P.live.id && Math.abs(audio.currentTime - a.offset) > 8){ try { audio.currentTime = a.offset; } catch(e){} } } if (route.view === 'antenne') refreshAntennaClock(); }, 5000);
 setInterval(() => { document.querySelectorAll('.compte').forEach(el => { const so = prochaineSoiree(); if (so) el.textContent = el.textContent.split(' : ')[0] + ' : ' + so.titre + ' · ' + compteARebours(so); }); }, 60000);
 
 /* ---------- Présence : auditeurs en ce moment ---------- */
@@ -556,7 +598,10 @@ function render(force){
   if (!force && act && act.closest && act.closest('#view') && ['INPUT','TEXTAREA','SELECT'].includes(act.tagName)){ deferred = true; return; }
   deferred = false;
   const v = $('#view');
-  if (!LIVES.length && route.view !== 'soirees' && route.view !== 'antenne'){ v.innerHTML = promoSoirees() + `<div class="card" style="max-width:720px;margin:20px auto 0;display:flex;flex-direction:column;gap:14px;align-items:flex-start"><span class="pill live"><span class="dot"></span>Bientôt en direct</span><h1 style="font-size:40px">L'antenne revient bientôt</h1><p class="soft" style="margin:0">La radio 100 % Mazouk se prépare : les lives du carnaval depuis 2005 arrivent dans l'archive. En attendant, retrouvez-nous tous les lundis du carnaval au Moonlight Experience.</p><a class="btn gold" href="#soirees">Voir les soirées SÉ CHWIT</a></div>`; bindSoirees(); return; }
+  if (!LIVES.length && (route.view === 'archive' || route.view === 'live')){
+    const msg = ARCH.state === 'loading' ? "Chargement de l'archive…" : "Les lives du carnaval arrivent dans l'archive, morceau par morceau. En attendant, ils passent déjà en direct sur la radio, 24 h/24.";
+    v.innerHTML = promoSoirees() + `<div class="card" style="max-width:720px;margin:20px auto 0;display:flex;flex-direction:column;gap:14px;align-items:flex-start"><span class="pill gold">Archive</span><h1 style="font-size:40px">${ARCH.state === 'loading' ? 'Un instant…' : "L'archive ouvre très bientôt"}</h1><p class="soft" style="margin:0">${msg}</p><div class="row" style="gap:10px"><button class="btn gold" data-act="antenna">▶︎ Écouter le direct</button><a class="btn" href="#soirees">Soirées SÉ CHWIT</a></div></div>`;
+    bindView(); bindSoirees(); return; }
   const views = {antenne:viewAntenne, archive:viewArchive, live:viewLive, soirees:viewSoirees, favoris:viewFavoris, stats:viewStats};
   v.innerHTML = (views[route.view] || viewAntenne)();
   bindView(); bindSoirees();
@@ -589,7 +634,7 @@ function viewAntenne(){
       </div>
       <div class="row" style="gap:12px;align-items:center">
         <button class="btn gold round" data-act="antenna" aria-label="${onAir ? 'Pause' : 'Écouter le direct'}">${onAir ? '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>' : '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>'}</button>
-        <a class="btn" href="#soirees">Soirées SÉ CHWIT</a>
+        ${NP && liveOfAlbum(NP.album) ? `<button class="btn" data-act="like" data-id="${liveOfAlbum(NP.album).id}" aria-pressed="${myLikes().includes(liveOfAlbum(NP.album).id)}">${heart()} ${myLikes().includes(liveOfAlbum(NP.album).id) ? 'Dans mes favoris' : "J'aime ce live"}</button><a class="btn" href="#live-${liveOfAlbum(NP.album).id}">Fiche du live</a>` : `<a class="btn" href="#soirees">Soirées SÉ CHWIT</a>`}
       </div>
     </div>
   </section>
@@ -642,7 +687,7 @@ function viewArchive(){
   return `
   <div style="display:flex;flex-direction:column;gap:16px;margin-bottom:24px">
     <h1 style="font-size:52px;line-height:.95;letter-spacing:-.02em">L'archive de la Mazouk</h1>
-    <div class="soft">${LIVES.length} lives · ${Math.round(totalH)} minutes · premier fonds : Ti Coco Bario, mixé par Mikenz</div>
+    <div class="soft">${LIVES.length} live${LIVES.length > 1 ? 's' : ''} · ${LIVES.reduce((s, l) => s + l.tracks.length, 0)} morceaux · ${Math.round(totalH)} minutes de carnaval</div>
     <label style="max-width:680px"><span class="eyebrow" style="display:block;margin-bottom:6px">Rechercher</span>
       <input type="search" id="q" value="${esc(route.q)}" placeholder="Titre, orchestre, chanteur, lieu, année…"></label>
     <div class="row" style="gap:8px">${chip('tous', 'Tous')}${chip('mazurka', 'Mazurka')}${chip('biguine', 'Biguine')}${chip('todo', 'Fiches à compléter')}${chip('fav', 'Mes favoris')}</div>
@@ -683,7 +728,7 @@ function viewLive(){
     <div style="flex:999 1 420px;min-width:0;display:flex;flex-direction:column;gap:14px">
       <div class="row" style="gap:8px">${fieldState(l, 'danse').val ? `<span class="pill">${esc(fieldState(l, 'danse').val)}</span>` : ''}<span class="pill">Live · ${mmss(l.dur)}</span><span class="pill ${st === 'ok' ? 'ok' : 'gold'}">${st === 'ok' ? 'Fiche complète' : 'Fiche à compléter'}</span></div>
       <h1 style="font-size:54px;line-height:.95;letter-spacing:-.02em">${esc(l.title)}</h1>
-      <div class="soft" style="font-size:19px">${esc(l.artist)}${l.feat ? ' feat. ' + esc(l.feat) : ''} · mixé par Mikenz</div>
+      <div class="soft" style="font-size:19px">${esc(l.artist)}${l.feat ? ' feat. ' + esc(l.feat) : ''} · ${l.tracks.length} morceaux</div>
       <div class="row" style="gap:12px;align-items:center">
         <button class="btn gold" data-act="${playingThis ? 'pause' : 'play'}" data-id="${l.id}">${playingThis ? 'Pause' : '▶︎ Écouter le live'}</button>
         <button class="btn" data-act="like" data-id="${l.id}" aria-pressed="${liked}">${heart()} ${liked ? 'Dans mes favoris' : "J'aime"}</button>
@@ -694,6 +739,10 @@ function viewLive(){
 
   <div class="row" style="gap:36px;margin-top:40px;align-items:flex-start">
     <div style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:36px">
+      <section aria-labelledby="h-tr" style="display:flex;flex-direction:column;gap:12px">
+        <h2 id="h-tr" style="font-size:24px">Les morceaux</h2>
+        <div class="list">${l.tracks.map((t, i) => { const on = P.mode === 'demande' && P.live && P.live.id === l.id && P.idx === i && !audio.paused; return `<div><span style="display:flex;gap:12px;align-items:baseline;min-width:0"><span class="muted" style="font-size:14px;width:22px">${String(i + 1).padStart(2, '0')}</span><span style="min-width:0"><b>${esc(t.title)}</b> <span class="muted">· ${esc(t.artist)}${t.genre ? ' · ' + esc(t.genre) : ''}</span></span></span><span style="display:flex;gap:10px;align-items:center"><span class="muted" style="font-size:14px">${mmss(t.dur)}</span><button class="btn small" data-act="${on ? 'pause' : 'playtrack'}" data-id="${l.id}" data-i="${i}">${on ? 'Pause' : 'Écouter'}</button></span></div>`; }).join('')}</div>
+      </section>
       <section aria-labelledby="h-info" style="display:flex;flex-direction:column;gap:12px">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap"><h2 id="h-info" style="font-size:24px">Le live</h2><span class="note">Vérifié par l'équipe, ou confirmé par ${CONFIRM_NEEDED} auditeurs</span></div>
         <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">${FIELDS.filter(f => f.grp === 'info').map(f => slot(l, f)).join('')}</div>
@@ -719,9 +768,9 @@ function viewLive(){
     <aside style="flex:1 1 280px;display:flex;flex-direction:column;gap:18px">
       <div class="card" style="display:flex;flex-direction:column;gap:12px">
         <h2 style="font-size:18px">Fiche technique</h2>
-        <div style="display:flex;justify-content:space-between;gap:10px;font-size:14px"><span class="muted">Code archive</span><span>MZK-TCB-${l.id.slice(1).padStart(3, '0')}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:10px;font-size:14px"><span class="muted">Code archive</span><span>MZK-${esc(l.id.toUpperCase().slice(0, 24))}</span></div>
         <div style="display:flex;justify-content:space-between;gap:10px;font-size:14px"><span class="muted">Durée</span><span>${mmss(l.dur)}</span></div>
-        <div style="display:flex;justify-content:space-between;gap:10px;font-size:14px"><span class="muted">Mixage</span><span>Mikenz</span></div>
+        <div style="display:flex;justify-content:space-between;gap:10px;font-size:14px"><span class="muted">Mixage</span><span>${esc(fieldState(l, 'mix').val || 'Deejay Enzo')}</span></div>
         <div style="display:flex;justify-content:space-between;gap:10px;font-size:14px"><span class="muted">Écoute</span><span>Streaming uniquement</span></div>
         <div style="display:flex;justify-content:space-between;gap:10px;font-size:14px"><span class="muted">Ce mois</span><span style="text-align:right">${ls.a} à l'antenne<br>${ls.d} à la demande</span></div>
       </div>
@@ -842,7 +891,7 @@ function viewStats(){
   const ls = listensFor(mk), diff = diffusionsInMonth(mk);
   const rows = LIVES.map(l => ({l, a:ls[l.id].a, d:ls[l.id].d, n:ls[l.id].a + ls[l.id].d, diff:diff[l.id], likes:likeCount(l.id)})).sort((p, q) => q.n - p.n || q.likes - p.likes);
   const tot = rows.reduce((s, r) => s + r.n, 0);
-  const totDiff = rows.reduce((s, r) => s + r.diff, 0);
+  
   const auditeurs = S.dbReady ? Object.values(S.listens).filter(d => d.m && d.m[mk]).length : (tot ? 1 : 0);
   return `
   <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;align-items:flex-end;margin-bottom:24px">
@@ -854,7 +903,7 @@ function viewStats(){
     <div class="tile"><span class="eyebrow">Écoutes validées</span><span class="big">${tot}</span><span class="note">${monthLabel(mk)}</span></div>
     <div class="tile"><span class="eyebrow">Auditeurs</span><span class="big">${auditeurs}</span><span class="note">ayant validé au moins une écoute</span></div>
     <div class="tile"><span class="eyebrow">En ce moment</span><span class="big" id="nowListeners">${S.room ? S.listeners : '–'}</span><span class="note">${S.room ? 'à l’écoute du direct' : 'indisponible ici'}</span></div>
-    <div class="tile"><span class="eyebrow">Passages à l'antenne</span><span class="big">${totDiff}</span><span class="note">calculés depuis la grille</span></div>
+    <div class="tile"><span class="eyebrow">Archive</span><span class="big">${LIVES.length}</span><span class="note">lives · ${LIVES.reduce((s, l) => s + l.tracks.length, 0)} morceaux</span></div>
   </div>
   <section aria-labelledby="h-cl" style="display:flex;flex-direction:column;gap:12px;margin-bottom:36px">
     <h2 id="h-cl" style="font-size:24px">Classement du mois</h2>
@@ -872,9 +921,9 @@ function viewStats(){
 function csvFor(mk){
   const ls = listensFor(mk), diff = diffusionsInMonth(mk);
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const lines = [['Mois','Code','Titre','Interprète principal','Artistes invités','Auteur-compositeur','Danse','Lieu','Durée (s)','Passages antenne','Écoutes antenne (≥60 s)','Écoutes à la demande (≥60 s)','Total écoutes'].map(q).join(';')];
+  const lines = [['Mois','Code','Titre','Interprète principal','Artistes invités','Auteur-compositeur','Danse','Lieu','Durée (s)','Passages antenne (voir rapport radio)','Écoutes antenne (≥60 s)','Écoutes à la demande (≥60 s)','Total écoutes'].map(q).join(';')];
   for (const l of LIVES){
-    lines.push([mk, 'MZK-TCB-' + l.id.slice(1).padStart(3, '0'), l.title, l.artist, l.feat, fieldState(l, 'auteur').val || 'À compléter', fieldState(l, 'danse').val || '', fieldState(l, 'lieu').val || '', Math.round(l.dur), diff[l.id], ls[l.id].a, ls[l.id].d, ls[l.id].a + ls[l.id].d].map(q).join(';'));
+    lines.push([mk, 'MZK-' + l.id.toUpperCase(), l.title, l.artist, l.feat, fieldState(l, 'auteur').val || 'À compléter', fieldState(l, 'danse').val || '', fieldState(l, 'lieu').val || '', Math.round(l.dur), diff[l.id], ls[l.id].a, ls[l.id].d, ls[l.id].a + ls[l.id].d].map(q).join(';'));
   }
   return '﻿' + lines.join('\r\n');
 }
@@ -887,6 +936,7 @@ function bindView(){
     if (act === 'antenna'){ if (P.mode === 'antenne' && !audio.paused) audio.pause(); else playAntenna(); render(); }
     if (act === 'like') toggleLike(id);
     if (act === 'play') playOnDemand(id);
+    if (act === 'playtrack') playOnDemand(id, Number(b.dataset.i) || 0);
     if (act === 'pause'){ audio.pause(); render(); }
     if (act === 'playfav'){ const ids = myLikes().filter(i => byId[i]); if (ids.length) playOnDemand(ids[Math.floor(Math.random() * ids.length)]); }
     if (act === 'csv'){
