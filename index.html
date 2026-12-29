@@ -695,8 +695,7 @@ function render(force){
   deferred = false;
   const v = $('#view');
   if (!LIVES.length && (route.view === 'archive' || route.view === 'live')){
-    const msg = ARCH.state === 'loading' ? "Chargement de l'archive…" : "Les lives du carnaval arrivent dans l'archive, morceau par morceau. En attendant, ils passent déjà en direct sur la radio, 24 h/24.";
-    v.innerHTML = promoSoirees() + `<div class="card" style="max-width:720px;margin:20px auto 0;display:flex;flex-direction:column;gap:14px;align-items:flex-start"><span class="pill gold">Archive</span><h1 style="font-size:40px">${ARCH.state === 'loading' ? 'Un instant…' : "L'archive ouvre très bientôt"}</h1><p class="soft" style="margin:0">${msg}</p><div class="row" style="gap:10px"><button class="btn gold" data-act="antenna">▶︎ Écouter le direct</button><a class="btn" href="#soirees">Soirées SÉ CHWIT</a></div></div>`;
+    v.innerHTML = `<section class="p5" style="min-height:60vh"><span class="pill gold">Archive</span><h1 class="p5-title">Bientôt disponible</h1><p class="p5-sub" style="margin:0;max-width:560px">Les lives du carnaval arrivent très bientôt à l'écoute ici. En attendant, ils passent déjà en direct sur la radio, 24 h/24.</p><div class="p5-acts"><a href="#antenne">Écouter le direct</a><a href="#soirees">Soirées SÉ CHWIT</a></div></section>`;
     bindView(); bindSoirees(); return; }
   document.body.classList.toggle('v-antenne', route.view === 'antenne' && P.mode !== 'demande');
   const views = {antenne:viewAntenne, archive:viewArchive, live:viewLive, soirees:viewSoirees, favoris:viewFavoris, stats:viewStats, top:viewTop};
