@@ -11,7 +11,17 @@
 
   const ready = sb.auth.getSession().then(r => (r.data && r.data.session) || null).catch(() => null);
   const uid = async () => { const s = await ready; return s ? s.user.id : null; };
-  sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT') { if (!window.__mzkReloading) { window.__mzkReloading = true; setTimeout(() => location.reload(), 50); } } });
+  /* recharger UNIQUEMENT si la personne connectée change vraiment (connexion ou déconnexion), jamais en boucle */
+  ready.then((s0) => {
+    const uid0 = s0 ? s0.user.id : null;
+    sb.auth.onAuthStateChange((ev, s) => {
+      const uid1 = s && s.user ? s.user.id : null;
+      if (uid1 === uid0) return;
+      try { const k = 'mzk_reload'; const last = Number(sessionStorage.getItem(k) || 0); if (Date.now() - last < 10000) return; sessionStorage.setItem(k, String(Date.now())); } catch (e) {}
+      if (/access_token|code=/.test(location.hash + location.search)) history.replaceState(null, '', location.pathname);
+      location.reload();
+    });
+  });
 
   /* ---------- Utilisateur ---------- */
   let adminP = null;
